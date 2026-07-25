@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>Local Voice Assistant</title>
+<script src="https://cdn.jsdelivr.net/npm/livekit-client/dist/livekit-client.umd.min.js"></script>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 640px; margin: 40px auto; padding: 0 16px; }
+  h2 { margin-bottom: 4px; }
+  #status { color: #666; margin-bottom: 16px; }
+  button { padding: 10px 24px; font-size: 16px; cursor: pointer; }
+  #log { border: 1px solid #ddd; border-radius: 8px; padding: 12px; height: 320px;
+         overflow-y: auto; margin-top: 20px; background: #fafafa; }
+  #log p { margin: 6px 0; }
+  .msg-user { color: #1a73e8; }
+  .msg-agent { color: #188038; }
+</style>
+</head>
+<body>
+  <h2>Local Voice Assistant</h2>
+  <div id="status">Disconnected</div>
+  <button id="connectBtn">Connect &amp; Talk</button>
+  <div id="log"></div>
+
+<script>
+const TOKEN_SERVER = "http://localhost:5000";
+const LIVEKIT_URL = "ws://localhost:7880";
+
+const connectBtn = document.getElementById("connectBtn");
+const statusEl = document.getElementById("status");
+const logEl = document.getElementById("log");
+
+function addLine(text, cls) {
+  const p = document.createElement("p");
+  p.className = cls;
+  p.textContent = text;
+  logEl.appendChild(p);
+  logEl.scrollTop = logEl.scrollHeight;
+}
+
+let room = null;
+let connected = false;
+
+async function connect() {
+  connectBtn.disabled = true;
+  statusEl.textContent = "Requesting token...";
+
+  const ROOM_NAME = "my-first-room-" + Date.now();
+  const identity = "web-user-" + Math.floor(Math.random() * 10000);
+  const res = await fetch(`${TOKEN_SERVER}/token?room=${ROOM_NAME}&identity=${identity}`);
+  const { token } = await res.json();
+
+  room = new LivekitClient.Room();
+
+  // Live captions for both the user's speech (STT) and the agent's replies (TTS text)
+  room.on(LivekitClient.RoomEvent.TranscriptionReceived, (segments, participant) => {
+    segments.forEach((seg) => {
+      if (!seg.text) return;
+      addLine(seg.text, participant?.isLocal ? "msg-user" : "msg-agent");
+    });
+  });
+
+  room.on(LivekitClient.RoomEvent.TrackSubscribed, (track, publication, participant) => {
+    if (track.kind === "audio") {
+      const el = track.attach();
+      document.body.appendChild(el);
+      el.play()
+        .then(() => console.log("audio play() succeeded"))
+        .catch((err) => console.error("audio play blocked:", err.name, err.message));
+    }
+  });
+
+  room.on(LivekitClient.RoomEvent.Disconnected, () => {
+    connected = false;
+    statusEl.textContent = "Disconnected";
+    connectBtn.textContent = "Connect & Talk";
+    connectBtn.disabled = false;
+  });
+
+  await room.connect(LIVEKIT_URL, token);
+  await room.localParticipant.setMicrophoneEnabled(true);
+  await room.startAudio();
+
+  connected = true;
+  statusEl.textContent = "Connected — speak now";
+  connectBtn.textContent = "Disconnect";
+  connectBtn.disabled = false;
+}
+
+async function disconnect() {
+  if (room) await room.disconnect();
+}
+
+connectBtn.onclick = () => (connected ? disconnect() : connect());
+</script>
+</body>
+</html>
